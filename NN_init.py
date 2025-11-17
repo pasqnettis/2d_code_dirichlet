@@ -5,7 +5,6 @@ from jax import random, grad, jit, vmap,jacobian
 # General target function: example f(x) = exp(-||x||^2)
 def target_function(x):
     return jnp.sin(x[0]/2-jnp.pi/2)*jnp.sin(x[1]/2-jnp.pi/2)
-
     
 def exact_solution(x,t):
     return jnp.exp(-t/2)*jnp.sin(x[0]/2-jnp.pi/2)*jnp.sin(x[1]/2-jnp.pi/2)

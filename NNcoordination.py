@@ -13,11 +13,12 @@ def vectorize_params(params):
 # Forward pass
 @jit
 def forward(params, x):
-    x   = jnp.sin(x + params["b_input"])  # Apply sine transformation to input
+    x   = x + params["b_input"]  # Apply sine transformation to input
     h1  = jnp.tanh(jnp.dot(params["W1"], x) + params["b1"])
     h2  = jnp.tanh(jnp.dot(params["W2"], h1) + params["b2"])
     h3  = jnp.tanh(jnp.dot(params["W3"], h2) + params["b3"])
-    out = jnp.dot(params["W_out"], h3) + params["b_out"]
+    h4 = jnp.tanh(jnp.dot(params["W4"],h3) + params["b4"])
+    out = jnp.dot(params["W_out"], h4) + params["b_out"]
     return out
 
 def get_quad(a,b,M):

@@ -17,8 +17,8 @@ import scipy.io
 
 import matplotlib.animation as animation
 def make_video():
-    N = 2**np.arange(2,9)
-    EPS = [1,0.1,0.01,0.001,0.0001]
+    N = 2**np.arange(6,9)
+    EPS = [0.1,0.001]
     err_estimate = np.zeros((len(EPS),len(N)))    
     err = np.zeros((len(EPS),len(N)))    
     a = -jnp.pi
@@ -26,6 +26,7 @@ def make_video():
     Mplot = 50
     T=1
     x_domain = get_quad(a,b,Mplot)
+    need_fitting = True
     # Load NN parameters
     params = None
     
@@ -36,30 +37,35 @@ def make_video():
         params = train_test_model()
         with open('params_e-3.txt','wb') as f:
             pickle.dump(params, f)
-    '''
-    # Fit initial condition: we do double fitting and we increase 
-    # the quadrature points to get a better initial condition  
-    print("Initializing fitting initial condition.")
+    if need_fitting:
+        # Fit initial condition: we do double fitting and we increase 
+        # the quadrature points to get a better initial condition  
+        print("Initializing fitting initial condition.")
 
-    Mquad_fit = 20
-    eps_fit = 0.0001
-    Fit = Integrator_fitting_RK4(params,Mquad_fit,eps_fit)
-    err_est, values = Fit.integrate(1,150,return_values=True)
+        Mquad_fit = 40
+        eps_fit = 0.00005
+        Fit = Integrator_fitting_RK4(params,Mquad_fit,eps_fit,GL=False)
+        err_est, values = Fit.integrate(1,100,return_values=True)
+        params = Fit.params
+        val = forward(params, x_domain)
+        # print("Loading previously computed params.")
 
-    Fit = Integrator_fitting_RK4(Fit.params, Mquad_fit, eps_fit)
-    err_est, values = Fit.integrate(1,150,return_values=True)
-    print("Fitted.")
-    with open('params_e-3.txt','wb') as f:
-        pickle.dump(Fit.params, f)
+        print("Error after fitting:", 2*jnp.pi/Mplot*np.linalg.norm(val-target_function(x_domain)))
+        print("---------------------------------------------------------------------")
+        Fit = Integrator_fitting_RK4(Fit.params, Mquad_fit, eps_fit,GL=False)
+        err_est, values = Fit.integrate(1,100,return_values=True)
+        print("Fitted.")
+        #with open('params_e-3.txt','wb') as f:
+        #    pickle.dump(Fit.params, f)
 
-    params = Fit.params'''
+        params = Fit.params
     val = forward(params, x_domain)
     # print("Loading previously computed params.")
 
     print("Error after fitting:", 2*jnp.pi/Mplot*np.linalg.norm(val-target_function(x_domain)))
     print("---------------------------------------------------------------------")
   
-    Mquad = 35
+    Mquad = 25
     for e in range(len(EPS)):
         for i in range(len(N)):
             print("---------Initializing scheme: eps = "+str(EPS[e])+", N = "+str(N[i])+", Mquad = "+str(Mquad)+"------------")

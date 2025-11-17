@@ -50,7 +50,7 @@ dddx1_ = jit(dddx1_unjit,static_argnums=(2,3,))
 
 
 class Integrator():
-    def __init__(self,params,Mquad,eps,GL=False):
+    def __init__(self,params,Mquad,eps,GL=True):
         self.params = params
         self.params0 = params
         self.params_stage = params
@@ -59,6 +59,8 @@ class Integrator():
         self.Mquad = Mquad
         self.Mplot = 50
         self.Bquad = Mquad
+        self.delta_tol = None
+        self.GL = GL
         # We have M^2 samples and 4*(M-1) boundary points
         if not GL:
             self.omega_samples = get_quad(self.a,self.b,self.Mquad)
@@ -67,19 +69,23 @@ class Integrator():
 
         else:
             def gauss_legendre_square(n):
-                # 1D Gauss–Legendre nodes and weights on [-1,1]
+                # 1D Gauss–Legendre nodes/weights on [-1,1]
                 x, w = np.polynomial.legendre.leggauss(n)
 
-                # Map to [-π, π]
+                # Map nodes to [-π, π]
                 x = np.pi * x
-                w = np.pi * w
+                w = np.pi * w   # Correct scaling of weights
 
                 # 2D tensor product
                 X, Y = np.meshgrid(x, x, indexing='ij')
                 W = np.outer(w, w)
-                X_flatten, Y_flatten = X.flatten(), Y.flatten()
-                points = jnp.array(np.vstack((X_flatten,Y_flatten)))
-                return points, W
+
+                # Flatten in the same order as X,Y
+                points = jnp.array([X.flatten(), Y.flatten()])
+                weights = jnp.array(W.flatten())
+
+                return points, weights
+
             def gauss_legendre_boundary_square(n):
                 # 1D Gauss–Legendre on [-1,1]
                 x, w = np.polynomial.legendre.leggauss(n)
@@ -106,13 +112,14 @@ class Integrator():
                     weights.append(w[i])
 
                 return np.array(points), np.array(weights)
-            self.quad, self.weights = gauss_legendre_square(Mquad)
-            
+            self.omega_samples, self.weights = gauss_legendre_square(Mquad)
+            self.boundary_points, self.weights_b = gauss_legendre_boundary_square(Mquad)
         self.xx_plot = get_quad(self.a,self.b,self.Mplot)
         self.eps = eps
 
     def integrate(self,T,N,return_values = False):
         tau = T*1.0/N
+        self.delta_tol = tau
         err_estimate = 0 
         if return_values:
             vals = np.zeros((len(self.xx_plot[0]),N+1) )
@@ -122,6 +129,11 @@ class Integrator():
             if j%10 == 0:
                 print("Step:",j)
             deltasq = self.make_step(tau)
+            '''if deltasq/self.eps > 100 or deltasq < self.delta_tol/10:
+                self.eps = self.eps*2
+            elif deltasq > 10*self.delta_tol and deltasq/self.eps < 10:
+                self.eps = self.eps/2
+            #print("epssss:",self.eps)'''
             err_estimate +=tau*jnp.sqrt(deltasq)
             if return_values:
                 vals[:,j+1]=forward(self.params,self.xx_plot)
@@ -142,37 +154,86 @@ class Integrator():
 
 
 class Integrator_fitting_RK4(Integrator):
-    def make_step(self,tau):
-        th = vectorize_params(self.params)
-        f = target_function(self.omega_samples) - forward(self.params0,self.omega_samples)
-        # Create system and solve
-        split_indices,shapes = prep_unvectorize(self.params)
-        # Create system and solve: k1
-        M_NGS,_,grad_phi= mass_NGS(self.params,th,self.omega_samples,split_indices,shapes)
-        rhs = 1.0/self.Mquad**2*(2*jnp.pi)**2*(f @ grad_phi.T)[:,0,0]
-        M_reg = M_NGS + self.eps**2*jnp.eye(len(rhs))
-        k1 = jnp.linalg.solve(M_reg,rhs)
-        params_k1 = unvectorize_params(th+0.5*tau*k1,self.params)
-        # Create system and solve: k2
-        M_NGS,_,grad_phi= mass_NGS(params_k1,th+0.5*tau*k1,self.omega_samples,split_indices,shapes)
-        rhs = 1.0/self.Mquad**2*(2*jnp.pi)**2*(f @ grad_phi.T)[:,0,0]
-        M_reg = M_NGS + self.eps**2*jnp.eye(len(rhs))
-        k2 = jnp.linalg.solve(M_reg,rhs)
-        params_k2 = unvectorize_params(th+0.5*tau*k2,self.params)
-        # Create system and solve: k3
-        M_NGS,_,grad_phi= mass_NGS(params_k2,th+0.5*tau*k2,self.omega_samples,split_indices,shapes)
-        rhs = 1.0/self.Mquad**2*(2*jnp.pi)**2*(f @ grad_phi.T)[:,0,0]
-        M_reg = M_NGS + self.eps**2*jnp.eye(len(rhs))
-        k3 = jnp.linalg.solve(M_reg,rhs)
-        params_k3 = unvectorize_params(th+tau*k3,self.params)
-        # Create system and solve: k4
-        M_NGS,_,grad_phi= mass_NGS(params_k3,th+tau*k3,self.omega_samples,split_indices,shapes)
-        rhs = 1.0/self.Mquad**2*(2*jnp.pi)**2*(f @ grad_phi.T)[:,0,0]
-        M_reg = M_NGS + self.eps**2*jnp.eye(len(rhs))
-        k4 = jnp.linalg.solve(M_reg,rhs)
-        th = th + tau/6*(k1+2*k2+2*k3+k4)
-        self.params = unvectorize_params(th,self.params)
+    def make_step(self, tau):
+        if self.GL == True:
+            th = vectorize_params(self.params)
+            f = target_function(self.omega_samples) - forward(self.params0, self.omega_samples)
+            split_indices, shapes = prep_unvectorize(self.params)
+            # -----------------------
+            # Runge–Kutta stage k1
+            # -----------------------
+            M_NGS, _, grad_phi = mass_NGS(self.params, th, self.omega_samples,
+                                        split_indices, shapes)
+            # QUADRATURE CHANGE HERE ---------------
+            # Old: rhs = (2π)^2/Mquad^2 * (f @ grad_phi.T)[:,0,0]
+            # New:
+            rhs = ( (f * self.weights) @ grad_phi.T )[:, 0, 0]
+            # --------------------------------------
+            M_reg = M_NGS + self.eps**2 * jnp.eye(len(rhs))
+            k1 = jnp.linalg.solve(M_reg, rhs)
+            params_k1 = unvectorize_params(th + 0.5 * tau * k1, self.params)
+            # -----------------------
+            # Runge–Kutta stage k2
+            # -----------------------
+            M_NGS, _, grad_phi = mass_NGS(params_k1, th + 0.5 * tau * k1,
+                                        self.omega_samples, split_indices, shapes)
+            rhs = ( (f * self.weights) @ grad_phi.T )[:, 0, 0]
+            M_reg = M_NGS + self.eps**2 * jnp.eye(len(rhs))
+            k2 = jnp.linalg.solve(M_reg, rhs)
+            params_k2 = unvectorize_params(th + 0.5 * tau * k2, self.params)
+            # -----------------------
+            # Runge–Kutta stage k3
+            # -----------------------
+            M_NGS, _, grad_phi = mass_NGS(params_k2, th + 0.5 * tau * k2,
+                                        self.omega_samples, split_indices, shapes)
+            rhs = ( (f * self.weights) @ grad_phi.T )[:, 0, 0]
+            M_reg = M_NGS + self.eps**2 * jnp.eye(len(rhs))
+            k3 = jnp.linalg.solve(M_reg, rhs)
+            params_k3 = unvectorize_params(th + tau * k3, self.params)
+            # -----------------------
+            # Runge–Kutta stage k4
+            # -----------------------
+            M_NGS, _, grad_phi = mass_NGS(params_k3, th + tau * k3,
+                                        self.omega_samples, split_indices, shapes)
+            rhs = ( (f * self.weights) @ grad_phi.T )[:, 0, 0]
+            M_reg = M_NGS + self.eps**2 * jnp.eye(len(rhs))
+            k4 = jnp.linalg.solve(M_reg, rhs)
+            # Update parameters
+            th = th + tau / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+            self.params = unvectorize_params(th, self.params)
+        elif self.GL == False:
+            th = vectorize_params(self.params)
+            f = target_function(self.omega_samples) - forward(self.params0,self.omega_samples)
+            # Create system and solve
+            split_indices,shapes = prep_unvectorize(self.params)
+            # Create system and solve: k1
+            M_NGS,_,grad_phi= mass_NGS(self.params,th,self.omega_samples,split_indices,shapes)
+            rhs = 1.0/self.Mquad**2*(2*jnp.pi)**2*(f @ grad_phi.T)[:,0,0]
+            M_reg = M_NGS + self.eps**2*jnp.eye(len(rhs))
+            k1 = jnp.linalg.solve(M_reg,rhs)
+            params_k1 = unvectorize_params(th+0.5*tau*k1,self.params)
+            # Create system and solve: k2
+            M_NGS,_,grad_phi= mass_NGS(params_k1,th+0.5*tau*k1,self.omega_samples,split_indices,shapes)
+            rhs = 1.0/self.Mquad**2*(2*jnp.pi)**2*(f @ grad_phi.T)[:,0,0]
+            M_reg = M_NGS + self.eps**2*jnp.eye(len(rhs))
+            k2 = jnp.linalg.solve(M_reg,rhs)
+            params_k2 = unvectorize_params(th+0.5*tau*k2,self.params)
+            # Create system and solve: k3
+            M_NGS,_,grad_phi= mass_NGS(params_k2,th+0.5*tau*k2,self.omega_samples,split_indices,shapes)
+            rhs = 1.0/self.Mquad**2*(2*jnp.pi)**2*(f @ grad_phi.T)[:,0,0]
+            M_reg = M_NGS + self.eps**2*jnp.eye(len(rhs))
+            k3 = jnp.linalg.solve(M_reg,rhs)
+            params_k3 = unvectorize_params(th+tau*k3,self.params)
+            # Create system and solve: k4
+            M_NGS,_,grad_phi= mass_NGS(params_k3,th+tau*k3,self.omega_samples,split_indices,shapes)
+            rhs = 1.0/self.Mquad**2*(2*jnp.pi)**2*(f @ grad_phi.T)[:,0,0]
+            M_reg = M_NGS + self.eps**2*jnp.eye(len(rhs))
+            k4 = jnp.linalg.solve(M_reg,rhs)
+            th = th + tau/6*(k1+2*k2+2*k3+k4)
+            self.params = unvectorize_params(th,self.params)
         return 0
+
+
     
 # Midpoint rule
 @jit

@@ -89,15 +89,36 @@ class Implicit_Heat(Integrator):
             (jnp.transpose(B_grad_4,(2,0,1)) @ B_grad_4)[:,0,:])
 
         C_reg = C_NGS + 3*self.eps**2/tau**2*jnp.eye(C_NGS.shape[0]) + D
+
+        print("-------Diagnostics-------")
+        reg_strength = self.eps**2/tau**2
+        C_NGS_norm = jnp.linalg.norm(C_NGS)
+        D_norm = jnp.linalg.norm(D)
+
+        print(f"Regularization: {reg_strength:.2e}")
+        print(f"C_NGS norm: {C_NGS_norm:.2e}")  
+        print(f"D norm: {D_norm:.2e}")
+        print(f"Reg/C_NGS ratio: {reg_strength/C_NGS_norm:.2e}")
         
+
         
         c,low = jax.scipy.linalg.cho_factor(C_reg)
-        Am_it = 20
+        Am_it = 25
         for j in range(Am_it):
             rk,sigmak,alphak_L2,ak1,ak2,ak3,ak4,b = self.make_rhs(C_nodes,B_L2,B_grad_1,B_grad_2,B_grad_3,B_grad_4,tau) 
+            
             th_update = jax.scipy.linalg.cho_solve((c,low),b)
-            th_stage  = th_stage + 0.8**j*th_update
+            damping = 0.8**j#jnp.minimum(1.0, 0.5/(j+1))
+            th_stage  = th_stage + damping*th_update
             self.params_stage = unvectorize_params(th_stage,self.params)
+            def diagnostic():
+                    cond_number = jnp.linalg.cond(C_reg)
+                    solution_change = jnp.linalg.norm(forward(self.params_stage, self.omega_samples) - 
+                                    forward(self.params, self.omega_samples))
+                    param_change = jnp.linalg.norm(th_stage - th)
+                    print(f"Step {j}: κ={cond_number:.2e}, Δsol={solution_change:.2e}, Δθ={param_change:.2e}")
+                    return cond_number, solution_change, param_change
+            
             if j == Am_it-1:
                 deltasq = 1.0/self.Mquad**2*(2*jnp.pi)**2*jnp.linalg.norm(C_nodes @ th_update+rk)**2
                 deltasq += jnp.linalg.norm(th_update)**2*self.eps**2/tau**2
@@ -109,8 +130,11 @@ class Implicit_Heat(Integrator):
                 bound += 1.0/(self.Bquad-1)*(2*jnp.pi)*jnp.linalg.norm(B_grad_3@th_update+ak3)**2
                 bound += 1.0/(self.Bquad-1)*(2*jnp.pi)*jnp.linalg.norm(B_grad_4@th_update+ak4)**2
                 deltasq += bound
+                data = diagnostic()
+                
                 #print("Boundary term:",bound)
         self.params = self.params_stage
+
         return deltasq
     def it(self):
         pass
