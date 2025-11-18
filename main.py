@@ -71,8 +71,8 @@ def animate_3d_surface(data, N, filename="animation.gif", fps=10, elev=30, azim=
     )
     print(f"Saved animation to {filename}")
 def make_video():
-    N = 2**np.arange(6,9)
-    EPS = [0.001,0.0001]
+    N = 2**np.arange(4,9)
+    EPS = [0.1,0.0001]
     err_estimate = np.zeros((len(EPS),len(N)))    
     err = np.zeros((len(EPS),len(N)))    
     a = -jnp.pi

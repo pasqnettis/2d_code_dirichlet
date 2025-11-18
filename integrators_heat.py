@@ -51,7 +51,7 @@ class Implicit_Heat(Integrator):
              (alphak_grad_3@B_grad_3.T)[:,0] +
              (alphak_grad_4@B_grad_4.T)[:,0])
 
-        #rhs += -e
+        rhs += -e
 
         return rk,sigmak, alphak_L2, alphak_grad_1, alphak_grad_2, alphak_grad_3, alphak_grad_4, rhs
 

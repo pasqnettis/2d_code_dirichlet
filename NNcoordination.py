@@ -13,7 +13,7 @@ def vectorize_params(params):
 # Forward pass
 @jit
 def forward(params, x):
-    x   = jnp.sin(x + params["b_input"])
+    x   = x + params["b_input"]
     h1  = jnp.tanh(jnp.dot(params["W1"], x) + params["b1"])
     h2  = jnp.tanh(jnp.dot(params["W2"], h1) + params["b2"])
     h3  = jnp.tanh(jnp.dot(params["W3"], h2) + params["b3"])
@@ -22,7 +22,7 @@ def forward(params, x):
     return out
 
 def get_quad(a,b,M):
-    xx = jnp.linspace(a, b, M, endpoint=False)  # (1, N)
+    xx = jnp.linspace(a, b, M)  # (1, N)
     X, Y = jnp.meshgrid(xx, xx)
     # Flatten and stack to create (2, N) input
     X_flat, Y_flat = X.flatten(), Y.flatten()
