@@ -66,7 +66,6 @@ class Integrator():
             self.omega_samples = get_quad(self.a,self.b,self.Mquad)
             self.boundary_points = get_boundary(self.a,self.b,self.Bquad)
             print("Not using GL quad rule.")
-
         else:
             def gauss_legendre_square(n):
                 # 1D Gauss–Legendre nodes/weights on [-1,1]

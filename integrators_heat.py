@@ -51,7 +51,7 @@ class Implicit_Heat(Integrator):
              (alphak_grad_3@B_grad_3.T)[:,0] +
              (alphak_grad_4@B_grad_4.T)[:,0])
 
-        rhs += -e
+        #rhs += -e
 
         return rk,sigmak, alphak_L2, alphak_grad_1, alphak_grad_2, alphak_grad_3, alphak_grad_4, rhs
 
@@ -82,7 +82,7 @@ class Implicit_Heat(Integrator):
         B_grad_4 /= tau
 
         # We sum up all the contributions for the boundary
-        D = ((jnp.transpose(B_L2,(2,0,1)) @ B_L2)[:,0,:]+
+        D = 1.0/(self.Bquad-1)*(2*jnp.pi) * ((jnp.transpose(B_L2,(2,0,1)) @ B_L2)[:,0,:]+
             (jnp.transpose(B_grad_1,(2,0,1)) @ B_grad_1)[:,0,:] +
             (jnp.transpose(B_grad_2,(2,0,1)) @ B_grad_2)[:,0,:] +
             (jnp.transpose(B_grad_3,(2,0,1)) @ B_grad_3)[:,0,:] + 
@@ -90,6 +90,7 @@ class Implicit_Heat(Integrator):
 
         C_reg = C_NGS + 3*self.eps**2/tau**2*jnp.eye(C_NGS.shape[0]) + D
 
+        '''
         print("-------Diagnostics-------")
         reg_strength = self.eps**2/tau**2
         C_NGS_norm = jnp.linalg.norm(C_NGS)
@@ -98,17 +99,17 @@ class Implicit_Heat(Integrator):
         print(f"Regularization: {reg_strength:.2e}")
         print(f"C_NGS norm: {C_NGS_norm:.2e}")  
         print(f"D norm: {D_norm:.2e}")
-        print(f"Reg/C_NGS ratio: {reg_strength/C_NGS_norm:.2e}")
+        print(f"Reg/C_NGS ratio: {reg_strength/C_NGS_norm:.2e}")'''
         
 
         
         c,low = jax.scipy.linalg.cho_factor(C_reg)
-        Am_it = 25
+        Am_it = 20
         for j in range(Am_it):
             rk,sigmak,alphak_L2,ak1,ak2,ak3,ak4,b = self.make_rhs(C_nodes,B_L2,B_grad_1,B_grad_2,B_grad_3,B_grad_4,tau) 
             
             th_update = jax.scipy.linalg.cho_solve((c,low),b)
-            damping = 0.8**j#jnp.minimum(1.0, 0.5/(j+1))
+            damping = 0.8**j
             th_stage  = th_stage + damping*th_update
             self.params_stage = unvectorize_params(th_stage,self.params)
             def diagnostic():
@@ -116,7 +117,7 @@ class Implicit_Heat(Integrator):
                     solution_change = jnp.linalg.norm(forward(self.params_stage, self.omega_samples) - 
                                     forward(self.params, self.omega_samples))
                     param_change = jnp.linalg.norm(th_stage - th)
-                    print(f"Step {j}: κ={cond_number:.2e}, Δsol={solution_change:.2e}, Δθ={param_change:.2e}")
+                    #print(f"Step {j}: κ={cond_number:.2e}, Δsol={solution_change:.2e}, Δθ={param_change:.2e}")
                     return cond_number, solution_change, param_change
             
             if j == Am_it-1:
@@ -124,14 +125,13 @@ class Implicit_Heat(Integrator):
                 deltasq += jnp.linalg.norm(th_update)**2*self.eps**2/tau**2
                 deltasq += jnp.linalg.norm(tau*sigmak+th_update)**2*1/2*self.eps**2/tau**2
                 #print("Other terms:",deltasq)
+                '''
                 bound = 1.0/(self.Bquad-1)*(2*jnp.pi)*jnp.linalg.norm(B_L2@th_update+alphak_L2)**2
                 bound += 1.0/(self.Bquad-1)*(2*jnp.pi)*jnp.linalg.norm(B_grad_1@th_update+ak1)**2
                 bound += 1.0/(self.Bquad-1)*(2*jnp.pi)*jnp.linalg.norm(B_grad_2@th_update+ak2)**2
                 bound += 1.0/(self.Bquad-1)*(2*jnp.pi)*jnp.linalg.norm(B_grad_3@th_update+ak3)**2
                 bound += 1.0/(self.Bquad-1)*(2*jnp.pi)*jnp.linalg.norm(B_grad_4@th_update+ak4)**2
-                deltasq += bound
-                data = diagnostic()
-                
+                deltasq += bound'''
                 #print("Boundary term:",bound)
         self.params = self.params_stage
 
